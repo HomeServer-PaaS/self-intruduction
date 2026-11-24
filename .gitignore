@@ -1,5 +1,6 @@
+# Gradle and build output
 HELP.md
-.gradle
+.gradle/
 build/
 !gradle/wrapper/gradle-wrapper.jar
 !**/src/main/**/build/
@@ -41,7 +42,7 @@ out/
 Thumbs.db
 Desktop.ini
 
-### Local configuration and generated files ###
+# Local configuration and secrets
 .env
 .env.*
 !.env.example
@@ -50,11 +51,22 @@ application-*.yml
 application-*.yaml
 config/
 secrets/
+credentials.*
+secrets.*
+*.credentials
+*.secret
 *.pem
 *.key
 *.p12
 *.pfx
 *.jks
+*.keystore
+*.truststore
+
+# Local data and generated files
+*.db
+*.sqlite
+*.sqlite3
 *.log
 *.tmp
 *.swp
