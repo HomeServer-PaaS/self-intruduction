@@ -47,7 +47,7 @@ jobs:
         with:
           context: .
           push: true
-          tags: ghcr.io/woonkim0413/self-introduction:${{ github.sha }}
+          tags: ghcr.io/homeserver-paas/self-introduction:${{ github.sha }}
 
       # 6. GitOps 저장소 dev Checkout (image tag PR의 base)
       - name: Checkout GitOps
@@ -61,7 +61,7 @@ jobs:
       # 7. Deployment 이미지 태그 업데이트
       - name: Update image tag
         env:
-          IMAGE: ghcr.io/woonkim0413/self-introduction:${{ github.sha }}
+          IMAGE: ghcr.io/homeserver-paas/self-introduction:${{ github.sha }}
         run: |
           python3 - <<'PY'
           import os
