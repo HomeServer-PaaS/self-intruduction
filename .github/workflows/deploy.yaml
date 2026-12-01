@@ -1,9 +1,11 @@
 name: Build and Update GitOps
 
+# dev에 병합(push)되면 이미지를 빌드해 GHCR에 올리고, GitOps dev를 base로 하는
+# image tag 갱신 PR을 연다. main(dev → main 승격)에서는 이미지를 다시 빌드하지 않는다.
 on:
   push:
     branches:
-      - main
+      - dev
 
 permissions:
   contents: read
@@ -47,13 +49,13 @@ jobs:
           push: true
           tags: ghcr.io/woonkim0413/self-introduction:${{ github.sha }}
 
-      # 6. GitOps 저장소 Checkout
+      # 6. GitOps 저장소 dev Checkout (image tag PR의 base)
       - name: Checkout GitOps
         uses: actions/checkout@v4
         with:
-          repository: woonkim0413/homeServer-gitops
+          repository: HomeServer-PaaS/homeServer-gitOps
           token: ${{ secrets.GITOPS_TOKEN }}
-          ref: main
+          ref: dev
           path: gitops
 
       # 7. Deployment 이미지 태그 업데이트
@@ -82,19 +84,72 @@ jobs:
           path.write_text("\n".join(lines) + "\n")
           PY
 
-      # 8. GitOps 저장소에 변경사항 Push
-      - name: Commit and Push GitOps
+      # 8. 작업 브랜치로 push하고 GitOps dev를 base로 PR 생성
+      #    main·dev에는 직접 push하지 않는다. auto-merge는 GitOps 필수 check가
+      #    안정되기 전까지 걸지 않고, 사람이 병합한다.
+      - name: Open image tag PR to GitOps dev
         working-directory: gitops
+        env:
+          GH_TOKEN: ${{ secrets.GITOPS_TOKEN }}
+          GITOPS_REPO: HomeServer-PaaS/homeServer-gitOps
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          git config user.name "github-actions"
-          git config user.email \
-            "github-actions@users.noreply.github.com"
+          set -euo pipefail
 
-          git add apps/self-Intruduction/deployment.yaml
-
-          if git diff --cached --quiet; then
+          if git diff --quiet; then
             echo "No changes"
-          else
-            git commit -m "chore(deploy): update self-intruduction to ${GITHUB_SHA::8}"
-            git push origin main
+            exit 0
           fi
+
+          SHORT_SHA="${GITHUB_SHA::7}"
+          BRANCH="chore/deploy-self-intruduction-${SHORT_SHA}"
+
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            echo "Branch $BRANCH already exists; skipping"
+            exit 0
+          fi
+
+          # 유형 판정: 파일 1개, 추가 1줄, 삭제 1줄(image tag 한 줄)일 때만 auto
+          FILES=$(git diff --name-only | wc -l)
+          ADDED=$(git diff --numstat | awk '{a+=$1} END {print a+0}')
+          DELETED=$(git diff --numstat | awk '{d+=$2} END {print d+0}')
+          if [ "$FILES" -eq 1 ] && [ "$ADDED" -eq 1 ] && [ "$DELETED" -eq 1 ]; then
+            TYPE=auto
+            REASON="변경 파일 1개, image tag 한 줄만 변경"
+          else
+            TYPE=deep
+            REASON="image tag 한 줄 변경이 아님 (파일 ${FILES}개, +${ADDED}/-${DELETED})"
+          fi
+
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+
+          git switch -c "$BRANCH"
+          git add apps/self-Intruduction/deployment.yaml
+          git commit -m "chore(deploy): update self-intruduction image to ${SHORT_SHA}"
+          git push origin "$BRANCH"
+
+          TITLE="chore(deploy): update self-intruduction image to ${SHORT_SHA} [${TYPE}]"
+          cat > "$RUNNER_TEMP/pr-body.md" <<EOF
+          유형: ${TYPE} (판정 근거: ${REASON})
+
+          ## 목적
+          self-intruduction dev 병합(${GITHUB_SHA})으로 빌드된 이미지를 GitOps dev에 반영한다.
+
+          ## 변경 내용
+          \`apps/self-Intruduction/deployment.yaml\`의 image tag를 \`${GITHUB_SHA}\`로 바꾼다.
+
+          ## 요구 외 추가
+          없음
+
+          ## 검증
+          이미지 빌드·GHCR push 성공. 실행: ${RUN_URL}
+          GitOps check 결과는 PR의 Checks에서 확인한다.
+
+          ## 운영 영향 · 복구
+          self-introduction Deployment의 이미지가 바뀐다. 롤백은 이 PR을 \`git revert\`하고 Argo CD 동기화와 리소스 상태를 확인한다.
+          EOF
+
+          gh pr create --repo "$GITOPS_REPO" \
+            --base dev --head "$BRANCH" \
+            --title "$TITLE" --body-file "$RUNNER_TEMP/pr-body.md"
